@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use base64::{engine::general_purpose as base64_engine, Engine as _};
 
 use crate::{
-    compression::Compression,
     db::Color,
     format::xml_db::{
         custom_serde::{cs_base64, cs_opt_bool, cs_opt_fromstr, cs_opt_string},
@@ -217,6 +216,7 @@ impl Binary {
     pub(crate) fn xml_to_db(
         self,
         inner_decryptor: &mut dyn crate::crypt::ciphers::Cipher,
+        max_bytes: usize,
     ) -> Result<crate::db::Value<Vec<u8>>, UnprotectError> {
         let mut data = base64_engine::STANDARD.decode(self.value)?;
         let protected = self.protected.unwrap_or(false);
@@ -227,7 +227,12 @@ impl Binary {
 
         // A self-closing element carries no gzip stream even when marked Compressed.
         if self.compressed.unwrap_or(false) && !data.is_empty() {
-            data = crate::compression::GZipCompression.decompress(&data)?;
+            data = crate::compression::GZipCompression::decompress_with_limit(&data, max_bytes)?;
+        } else if data.len() > max_bytes {
+            return Err(UnprotectError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "attachment exceeds maximum allowed size",
+            )));
         }
 
         let data = if protected {
